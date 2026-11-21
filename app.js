@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '11.11-1';
+const VERSION = '11.22-1';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const LS = { data: 'budget.data', conn: 'budget.conn', queue: 'budget.queue', draft: 'budget.draft', last: 'budget.lastPay' };
 
@@ -347,7 +347,11 @@ function defaultPay(type, cat, sub) {
 const curCat = () => UI.mode === '지출' ? UI.cat : UI.mode === '수입' ? UI.inCat : '저축';
 const curPay = () => UI.mode === '지출' ? UI.pay : UI.mode === '수입' ? UI.inPay : UI.svPay;
 function setPay(p) { if (UI.mode === '지출') UI.pay = p; else if (UI.mode === '수입') UI.inPay = p; else UI.svPay = p; }
-const payList = () => S.accounts.filter(a => !a.hidden && (UI.mode === '지출' || a.kind !== '카드')).map(a => a.name);
+// 후불(소액신용): a bank/check account can carry a hidden-from-input companion "card" that collects
+// purchases the bank floated on credit, so they show up in the next card-bill transfer.
+function postpaidMap() { try { return JSON.parse(cfg('후불연결', '{}') || '{}'); } catch (e) { return {}; } }
+const isCompanion = n => Object.values(postpaidMap()).includes(n);
+const payList = () => S.accounts.filter(a => !a.hidden && !isCompanion(a.name) && (UI.mode === '지출' || a.kind !== '카드')).map(a => a.name);
 function applyDefaultPay() {
   const p = defaultPay(UI.mode, curCat(), UI.sub);
   if (p && payList().includes(p)) setPay(p);
@@ -394,7 +398,8 @@ function vInput() {
     ${out && cat === LIFE ? `<div class="col" style="gap:6px;background:var(--soft);border-radius:14px;padding:8px">${seg([[SHOP, SHOP], [LUNCH, LUNCH]], UI.sub, 'sub').replace('class="seg"', 'class="seg" style="padding:0;background:none"')}<span class="s12 muted" style="padding:0 4px">${UI.autoLunch && UI.sub === LUNCH ? '지역화폐·평일이라 평일 점심으로 골랐어요' : ''}</span></div>` : ''}
   </div>
   <div class="col" style="gap:10px"><span class="s13 muted">${out ? '결제' : sav ? '보낸 통장' : '받은 통장'}</span>
-    <div class="chips">${pays.map(p => `<button type="button" class="chip ${p === pay ? 'on' + onCls : ''}" data-act="pay" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
+    <div class="chips">${pays.map(p => `<button type="button" class="chip ${p === pay ? 'on' + onCls : ''}" data-act="pay" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div>
+    ${out && postpaidMap()[pay] ? `<button type="button" class="row" style="gap:10px;background:var(--soft);border:0;border-radius:12px;padding:10px 12px;min-height:48px;text-align:left;cursor:pointer" data-act="postpaid" aria-pressed="${!!UI.postpaid}"><span class="check ${UI.postpaid ? 'on' : ''}">${CHECK}</span><span class="col" style="gap:2px"><span class="s14">후불(소액신용)로 결제됐어요</span><span class="s12 muted">체크하면 다음 카드값 이체에 '${esc(postpaidMap()[pay])}'로 잡혀요</span></span></button>` : ''}</div>
   <div class="col" style="gap:6px"><label for="memo" class="s13 muted">메모 <span class="faint">(선택)</span></label><input id="memo" class="box" placeholder="예: 1+1 행사" value="${esc(UI.memo || '')}"></div>`;
 }
 function keepInputs() { const a = $('#amt'), w = $('#what'), m = $('#memo'); if (a) UI.amt = a.value; if (w) UI.what = w.value; if (m) UI.memo = m.value; }
@@ -406,8 +411,9 @@ function doSave() {
   const r = { id: uid(), date: UI.date, type: UI.mode, cat: curCat(), sub: out && UI.cat === LIFE ? UI.sub : '', amount, pay: curPay(), what: (UI.what || '').trim(), memo: (UI.memo || '').trim(), fixedId: '' };
   UI.amt = ''; UI.what = ''; UI.memo = '';
   const L = store.get(LS.last, {}); L[r.type + ':' + payKey(r.cat, r.sub)] = r.pay; if (r.type === '수입') L['수입:' + r.cat] = r.pay; store.set(LS.last, L);
+  const pp = out && UI.postpaid && postpaidMap()[r.pay]; if (pp) r.pay = pp; UI.postpaid = false;
   saveRecord(r);
-  toast(`${r.cat}${r.sub ? '·' + r.sub : ''} ${won(amount)}원 기록했어요`);
+  toast(`${r.cat}${r.sub ? '·' + r.sub : ''} ${won(amount)}원 기록했어요${pp ? ' (후불)' : ''}`);
 }
 
 // ----- 내역 -----
@@ -644,9 +650,27 @@ function editAcct(i) {
     { k: 'name', label: '이름', v: a.name, ph: '예: 생활비 통장' }, { k: 'kind', label: '종류', type: 'select', options: ['계좌', '카드', '페이', '현금'], v: a.kind },
     { k: 'payAccount', label: '결제 계좌 (카드만)', type: 'select', options: ['', ...S.accounts.filter(x => x.kind !== '카드').map(x => x.name)], v: a.payAccount },
     { k: 'payDay', label: '결제일 (카드만)', type: 'number', v: a.payDay }, { k: 'cycleStart', label: '사용 기간 시작일 (카드만, 예: 23 → 전전월 23일 ~ 전월 22일)', type: 'number', v: a.cycleStart },
+    ...(a.kind === '계좌' || i == null ? (() => {
+      const comp = S.accounts.find(x => x.name === postpaidMap()[a.name]), linked = S.accounts.find(x => x.kind === '카드' && x.payAccount === a.name && !isCompanion(x.name));
+      const src = comp || linked || {};
+      return [{ k: 'pp', label: '소액신용(후불) 사용', help: '잔액이 모자랄 때 후불로 결제되는 체크카드 계좌라면 켜세요', type: 'toggle', v: !!comp && !comp.hidden },
+        { k: 'ppDay', label: '후불 결제일 (계좌일 때만)', type: 'number', v: src.payDay || '' }, { k: 'ppCycle', label: '후불 사용 기간 시작일 (예: 23 → 전전월 23일 ~ 전월 22일)', type: 'number', v: src.cycleStart || '' }];
+    })() : []),
     { k: 'hidden', label: '숨기기 (기록은 남아요)', type: 'toggle', v: a.hidden },
   ], v => {
     if (!v.name) { toast('이름을 입력해 주세요'); return false; }
+    const pp = v.pp, ppDay = v.ppDay, ppCycle = v.ppCycle; delete v.pp; delete v.ppDay; delete v.ppCycle;
+    if (pp !== undefined && v.kind === '계좌') {
+      const map = postpaidMap(); let comp = S.accounts.find(x => x.name === map[old || v.name]);
+      if (pp) {
+        if (!ppDay) { toast('후불 결제일을 입력해 주세요'); return false; }
+        if (!comp) { comp = { name: `${v.name} 후불`, kind: '카드', payAccount: v.name, payDay: 0, cycleStart: 0, hidden: false }; S.accounts.push(comp); }
+        Object.assign(comp, { payAccount: v.name, payDay: Math.min(31, ppDay), cycleStart: Math.min(31, Math.max(1, ppCycle || 1)), hidden: false });
+        if (old && old !== v.name) delete map[old];
+        map[v.name] = comp.name;
+      } else { if (comp) comp.hidden = true; delete map[old]; delete map[v.name]; }
+      setCfg('후불연결', JSON.stringify(map)); saveTable('settings');
+    }
     if (i != null && old !== v.name) { S.records.forEach(r => { if (r.pay === old) { r.pay = v.name; queue({ op: 'upsert', tab: TABS.records.tab, header: header('records'), row: rowOf('records', r) }); } }); S.fixed.forEach(f => { if (f.pay === old) f.pay = v.name; }); S.cats.forEach(c => { if (c.account === old) c.account = v.name; }); S.accounts.forEach(x => { if (x.payAccount === old) x.payAccount = v.name; }); ['점심계좌', '생활비계좌'].forEach(k => { if (cfg(k) === old) setCfg(k, v.name); }); saveTable('fixed'); saveTable('cats'); saveTable('settings'); }
     Object.assign(a, v); if (i == null) S.accounts.push(a);
     saveTable('accounts'); render();
@@ -682,7 +706,8 @@ document.addEventListener('click', e => {
     case 'mode': UI.mode = v; break;
     case 'cat': if (UI.mode === '지출') UI.cat = v; else UI.inCat = v; applyDefaultPay(); break;
     case 'sub': UI.sub = v; UI.autoLunch = false; applyDefaultPay(); break;
-    case 'pay': setPay(v); if (UI.mode === '지출') autoLunch(); break;
+    case 'pay': setPay(v); UI.postpaid = false; if (UI.mode === '지출') autoLunch(); break;
+    case 'postpaid': UI.postpaid = !UI.postpaid; break;
     case 'save': doSave(); return;
     case 'check': { const c = JSON.parse(cfg('이체체크', '{}') || '{}'); const t = transferPlan(); Object.keys(c).forEach(k => { if (k.split('|')[0] < ymd(new Date(parse(today()).getTime() - 40 * 864e5))) delete c[k]; }); c[v] = !c[v]; setCfg('이체체크', JSON.stringify(c)); saveTable('settings'); break; }
     case 'group': UI.group = v; break;
