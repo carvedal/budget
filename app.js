@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '11.22-2';
+const VERSION = '11.22-3';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const LS = { data: 'budget.data', conn: 'budget.conn', queue: 'budget.queue', draft: 'budget.draft', last: 'budget.lastPay' };
@@ -187,7 +187,9 @@ function goal() {
 function etaText(g, amt) {
   if (g.bal >= amt) return '도착했어요';
   if (!(g.pace > 0)) return '한 달 저축 속도를 넣으면 계산해요';
-  const n = Math.ceil((amt - g.bal) / g.pace), t = new Date(), d = new Date(t.getFullYear(), t.getMonth() + n, 1);
+  const n = Math.ceil((amt - g.bal) / g.pace);
+  if (n > 600) return '50년 넘게 걸려요 · 설정에서 한 달 금액을 확인해 주세요';
+  const t = new Date(), d = new Date(t.getFullYear(), t.getMonth() + n, 1);
   return `약 ${n}개월 · ${d.getFullYear()}년 ${d.getMonth() + 1}월쯤`;
 }
 const nextGoal = g => (g.mid && g.bal < g.mid) ? { amt: g.mid, label: '중간 목표' } : { amt: g.target, label: '목표' };
@@ -200,10 +202,11 @@ function goalSetup() {
     { k: 'base', label: '기준일 (이날부터 넣고 뺀 기록이 더해져요)', type: 'date', v: cfg('모으기기준일', today()) },
     { k: 'target', label: '목표 금액', type: 'number', v: cfgNum('모으기목표', 0) },
     { k: 'mid', label: '중간 목표 (선택)', type: 'number', v: cfgNum('모으기중간목표', 0) },
-    { k: 'pace', label: '한 달에 실제로 모으는 금액 (예상)', type: 'number', v: cfgNum('모으기월평균', 0) },
+    { k: 'pace', label: '한 달에 모으는 금액 (원 단위, 예: 1,000,000)', type: 'number', v: cfgNum('모으기월평균', 0) },
   ], v => {
     if (!v.acct || !v.base) { toast('통장과 기준일을 골라 주세요'); return false; }
     if (!v.target) { toast('목표 금액을 입력해 주세요'); return false; }
+    for (const [x, l] of [[v.target, '목표 금액'], [v.mid, '중간 목표'], [v.pace, '한 달에 모으는 금액']]) if (x && x < 10000) { toast(`${l}이 ${won(x)}원이에요. 원 단위로 넣어 주세요 (예: 1,000,000)`); return false; }
     setCfg('모으기통장', v.acct); setCfg('모으기기준잔액', v.bal || 0); setCfg('모으기기준일', v.base);
     setCfg('모으기목표', v.target); setCfg('모으기중간목표', v.mid || 0); setCfg('모으기월평균', v.pace || 0);
     saveTable('settings'); render(); toast('저장했어요');
