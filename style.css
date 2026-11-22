@@ -80,3 +80,4 @@ label.fl{font-size:13px;color:var(--muted)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .chip.on.sv{background:var(--blue);border-color:var(--blue);color:#fff}
 .seg button{white-space:nowrap}
+.chip.on.wd{background:var(--amber);border-color:var(--amber);color:#fff}
