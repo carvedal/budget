@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '11.22-3';
+const VERSION = '12.03-1';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const LS = { data: 'budget.data', conn: 'budget.conn', queue: 'budget.queue', draft: 'budget.draft', last: 'budget.lastPay' };
@@ -473,7 +473,7 @@ function doSave() {
   const r = { id: uid(), date: UI.date, type: UI.mode, cat: curCat(), sub: out && UI.cat === LIFE ? UI.sub : '', amount, pay: curPay(), what: (UI.what || '').trim(), memo: (UI.memo || '').trim(), fixedId: '' };
   UI.amt = ''; UI.what = ''; UI.memo = '';
   const L = store.get(LS.last, {}); L[r.type + ':' + payKey(r.cat, r.sub)] = r.pay; if (r.type === '수입') L['수입:' + r.cat] = r.pay; store.set(LS.last, L);
-  const pp = out && UI.postpaid && postpaidMap()[r.pay]; if (pp) r.pay = pp; UI.postpaid = false;
+  const pp = out && UI.postpaid && postpaidMap()[r.pay]; if (pp) r.pay = pp; UI.postpaid = false; UI.payManual = false;
   saveRecord(r);
   toast(r.type === WD ? `${r.what} ${won(amount)}원 꺼낸 걸 기록했어요` : `${r.cat}${r.sub ? '·' + r.sub : ''} ${won(amount)}원 기록했어요${pp ? ' (후불)' : ''}`);
 }
@@ -780,9 +780,9 @@ document.addEventListener('click', e => {
   if (UI.view === 'input') keepInputs();
   switch (a) {
     case 'mode': UI.mode = v; break;
-    case 'cat': if (UI.mode === '지출') UI.cat = v; else UI.inCat = v; applyDefaultPay(); break;
-    case 'sub': UI.sub = v; UI.autoLunch = false; applyDefaultPay(); break;
-    case 'pay': setPay(v); UI.postpaid = false; if (UI.mode === '지출') autoLunch(); break;
+    case 'cat': if (UI.mode === '지출') UI.cat = v; else UI.inCat = v; UI.payManual = false; applyDefaultPay(); break;
+    case 'sub': UI.sub = v; UI.autoLunch = false; if (!UI.payManual) applyDefaultPay(); break;
+    case 'pay': setPay(v); UI.payManual = true; UI.postpaid = false; if (UI.mode === '지출') autoLunch(); break;
     case 'postpaid': UI.postpaid = !UI.postpaid; break;
     case 'reason': UI.what = v; break;
     case 'goalSetup': goalSetup(); return;
