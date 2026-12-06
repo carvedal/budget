@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '12.03-1';
+const VERSION = '12.06-1';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const LS = { data: 'budget.data', conn: 'budget.conn', queue: 'budget.queue', draft: 'budget.draft', last: 'budget.lastPay' };
@@ -88,20 +88,27 @@ function fxManual(f, k) {
   const nm = f.name.replace(/\s/g, '');
   return S.records.find(r => !r.fixedId && r.type === f.type && recPeriod(r) === k && (f.type !== '지출' || r.cat === f.cat) && r.what && (r.what.replace(/\s/g, '').includes(nm) || nm.includes(r.what.replace(/\s/g, ''))));
 }
+// amount-varies items always wait for the person to confirm this month's amount
+const askFirst = f => f.variable || f.mode !== '자동';
+// "이미 기록했어요": items the person entered by hand under another name, so no duplicate gets made
+function fxSkipped() { try { return JSON.parse(cfg('고정건너뜀', '[]') || '[]'); } catch (e) { return []; } }
+const modeLabel = f => askFirst(f) ? '확인 후' : '자동';
 function fixedStatus(f, k) {
   const d = occurrence(f, k); if (!d) return null;
   const rec = fxRecord(f, k) || fxManual(f, k);
   if (rec) return { d, st: '기록됨', rec };
   if (d < cfg('시작일', '0000')) return { d, st: '이전' };
-  if (d <= today() && f.mode !== '자동') return { d, st: '확인 필요' };
+  if (fxSkipped().includes(fxId(f, k))) return { d, st: '건너뜀' };
+  if (d <= today() && askFirst(f)) return { d, st: '확인 필요' };
   return { d, st: '예정' };
 }
 function autoRecordFixed() {
-  const k = curKey(), started = cfg('시작일', today());
-  for (const f of S.fixed) {
-    if (f.hidden || f.mode !== '자동') continue;
+  const started = cfg('시작일', today());
+  // also look back two months, so a payday that passed while the app was closed still gets recorded
+  for (const k of [addKey(curKey(), -2), addKey(curKey(), -1), curKey()]) for (const f of S.fixed) {
+    if (f.hidden || askFirst(f)) continue;
     const d = occurrence(f, k);
-    if (!d || d > today() || d < started || fxRecord(f, k) || fxManual(f, k)) continue;
+    if (!d || d > today() || d < started || fxRecord(f, k) || fxManual(f, k) || fxSkipped().includes(fxId(f, k))) continue;
     saveRecord({ id: 'fx-' + fxId(f, k), date: d, type: f.type, cat: f.type === '저축' ? '저축' : f.cat, sub: f.sub || '', amount: f.amount, pay: f.pay, what: f.name, memo: '고정 자동 기록', fixedId: fxId(f, k) }, true);
   }
 }
@@ -372,16 +379,22 @@ function vFixed() {
   const mon = S.fixed.filter(f => !f.hidden && f.type === '지출' && f.period === '매월').map(f => ({ f, s: fixedStatus(f, k) })).filter(x => x.s).sort((a, b) => a.s.d < b.s.d ? -1 : 1);
   const shown = mon.filter(x => g === '전체' || x.f.group === g);
   const amt = x => x.s.rec ? x.s.rec.amount : x.f.amount;
-  const total = shown.reduce((s, x) => s + amt(x), 0), done = shown.filter(x => x.s.st === '기록됨'), doneSum = done.reduce((s, x) => s + amt(x), 0);
+  const total = shown.reduce((s, x) => s + amt(x), 0), done = shown.filter(x => x.s.st === '기록됨' || x.s.st === '건너뜀'), doneSum = done.reduce((s, x) => s + amt(x), 0);
   const chipSum = gr => mon.filter(x => x.f.group === gr).reduce((s, x) => s + amt(x), 0);
-  const stTag = s => s.st === '기록됨' ? '<span class="s12 sage">기록됨</span>' : s.st === '확인 필요' ? '<span class="tag" style="background:var(--red);color:#fff;padding:2px 8px">확인 필요</span>' : s.st === '이전' ? '<span class="s12 faint">앱 쓰기 전</span>' : '<span class="s12 muted">예정</span>';
+  const stTag = s => s.st === '기록됨' ? '<span class="s12 sage">기록됨</span>' : s.st === '확인 필요' ? '<span class="tag" style="background:var(--red);color:#fff;padding:2px 8px">확인 필요</span>' : s.st === '건너뜀' ? '<span class="s12 muted">이미 기록</span>' : s.st === '이전' ? '<span class="s12 faint">앱 쓰기 전</span>' : '<span class="s12 muted">예정</span>';
   const item = (x, left) => `<button type="button" class="li" data-act="fixedTap" data-v="${esc(x.f.id)}">
       <span class="s13 muted" style="width:44px;text-align:center;flex-shrink:0">${left}</span>
-      <span class="grow col" style="gap:3px"><span class="row s15" style="gap:6px">${esc(x.f.name)}${tagFor(x.f.group)}</span><span class="s12 muted">${esc(x.f.pay)} · ${esc(x.f.mode)}${x.f.variable ? ' · 금액 변동' : ''}</span></span>
+      <span class="grow col" style="gap:3px"><span class="row s15" style="gap:6px">${esc(x.f.name)}${tagFor(x.f.group)}</span><span class="s12 muted">${esc(x.f.pay)} · ${modeLabel(x.f)}${x.f.variable ? ' · 금액 변동' : ''}</span></span>
       <span class="col" style="align-items:flex-end;gap:4px"><span class="s15 b">${x.f.variable && !x.s.rec ? '약 ' : ''}${won(amt(x))}</span>${stTag(x.s)}</span></button>`;
   const yr = S.fixed.filter(f => !f.hidden && f.type === '지출' && f.period === '매년' && (g === '전체' || f.group === g)).sort((a, b) => (a.month * 40 + a.day) - (b.month * 40 + b.day));
   const inc = S.fixed.filter(f => !f.hidden && f.type !== '지출');
+  const missed = [addKey(k, -2), addKey(k, -1)].flatMap(pk => S.fixed.filter(f => !f.hidden).map(f => ({ f, pk, s: fixedStatus(f, pk) })).filter(x => x.s && x.s.st === '확인 필요'));
+  const missedHtml = missed.length ? `<section class="col"><h2 style="margin-bottom:4px" class="red">지난달 확인 필요 ${missed.length}건</h2><div class="list">${missed.map(x => `<button type="button" class="li" data-act="fixedTap" data-v="${esc(x.f.id + '|' + x.pk)}">
+      <span class="s13 muted" style="width:44px;text-align:center;flex-shrink:0">${md(x.s.d)}</span>
+      <span class="grow col" style="gap:3px"><span class="row s15" style="gap:6px">${esc(x.f.name)}${tagFor(x.f.group)}</span><span class="s12 muted">${keyLabel(x.pk)}분 · ${esc(x.f.pay)}${x.f.variable ? ' · 금액 변동' : ''}</span></span>
+      <span class="col" style="align-items:flex-end;gap:4px"><span class="s15 b">${x.f.variable ? '약 ' : ''}${won(x.f.amount)}</span><span class="tag" style="background:var(--red);color:#fff;padding:2px 8px">확인 필요</span></span></button>`).join('')}</div></section>` : '';
   return `<div class="between"><div class="col" style="gap:2px"><h1>${keyLabel(k)} 고정</h1><span class="s12 muted">${rangeLabel(k)}</span></div><a href="#settings" class="s13 sage" style="text-decoration:none">설정에서 편집</a></div>
+  ${missedHtml}
   <section class="card"><div class="between"><span class="s13 muted">이번 달 ${g === '전체' ? '고정지출' : esc(g)}</span><span class="s13 muted">${shown.length}개 중 ${done.length}개 기록</span></div>
     <div class="row" style="align-items:baseline;gap:6px"><span class="big">${won(total)}</span><span class="s14">원</span></div>
     ${bar(total ? doneSum / total * 100 : 0)}
@@ -790,9 +803,10 @@ document.addEventListener('click', e => {
     case 'save': doSave(); return;
     case 'check': { const c = JSON.parse(cfg('이체체크', '{}') || '{}'); const t = transferPlan(); Object.keys(c).forEach(k => { if (k.split('|')[0] < ymd(new Date(parse(today()).getTime() - 40 * 864e5))) delete c[k]; }); c[v] = !c[v]; setCfg('이체체크', JSON.stringify(c)); saveTable('settings'); break; }
     case 'group': UI.group = v; break;
-    case 'fixedTap': { const f = S.fixed.find(x => x.id === v), k = curKey(), s = f && fixedStatus(f, k);
-      if (s && s.st === '확인 필요') { openSheet(`${f.name} 기록`, [{ k: 'amount', label: `이번 달 금액 (${mdK(s.d)})`, type: 'number', v: f.amount }], x => { if (!x.amount) return false; saveRecord({ id: 'fx-' + fxId(f, k), date: s.d, type: f.type, cat: f.type === '저축' ? '저축' : f.cat, sub: f.sub || '', amount: x.amount, pay: f.pay, what: f.name, memo: '', fixedId: fxId(f, k) }); toast('기록했어요'); }); return; }
-      if (s && s.rec) { editRecord(s.rec.id); return; } editFixed(v); return; }
+    case 'fixedTap': { const [fid, fk] = String(v).split('|'), f = S.fixed.find(x => x.id === fid), k = fk || curKey(), s = f && fixedStatus(f, k);
+      if (s && s.st === '확인 필요') { openSheet(`${f.name} 기록`, [{ k: 'amount', label: `${keyLabel(k)}분 금액 (${mdK(s.d)})`, type: 'number', v: f.amount }], x => { if (!x.amount) return false; saveRecord({ id: 'fx-' + fxId(f, k), date: s.d, type: f.type, cat: f.type === '저축' ? '저축' : f.cat, sub: f.sub || '', amount: x.amount, pay: f.pay, what: f.name, memo: '', fixedId: fxId(f, k) }); toast('기록했어요'); }, `<button type="button" class="btn ghost" data-act="fxSkip" data-v="${esc(fid + '|' + k)}">이미 다른 이름으로 기록했어요</button>`); return; }
+      if (s && s.rec) { editRecord(s.rec.id); return; } editFixed(fid); return; }
+    case 'fxSkip': { const [fid, fk] = String(v).split('|'), f = S.fixed.find(x => x.id === fid); if (!f) return; const L = fxSkipped(); L.push(fxId(f, fk)); setCfg('고정건너뜀', JSON.stringify(L.slice(-200))); saveTable('settings'); closeSheet(); toast('확인 목록에서 뺐어요'); break; }
     case 'editFixed': editFixed(v); return;
     case 'addFixed': editFixed(null, v); return;
     case 'hist': UI.histKey = addKey(UI.histKey || curKey(), Number(v)); if (UI.histKey > curKey()) UI.histKey = curKey(); break;
