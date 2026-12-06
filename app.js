@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '12.06-1';
+const VERSION = '12.07-1';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const LS = { data: 'budget.data', conn: 'budget.conn', queue: 'budget.queue', draft: 'budget.draft', last: 'budget.lastPay' };
@@ -522,7 +522,7 @@ function hParts() {
   const days = {}; recs.forEach(r => (days[r.date] = days[r.date] || []).push(r));
   const box = (l, v, cls, dark) => `<div class="card" style="padding:12px 14px;gap:2px;${dark ? 'background:var(--ink);border-color:var(--ink)' : ''}"><span class="s12" style="color:${dark ? '#D9D4C8' : 'var(--muted)'}">${l}</span><span class="b ${cls}" style="font-size:18px;${dark ? 'color:var(--bg)' : ''}">${v}</span></div>`;
   const fl = [F.from || F.to ? `${F.from ? md(F.from) : '처음'} ~ ${F.to ? md(F.to) : '오늘'}` : '', F.type, F.cat, F.pay].filter(Boolean).join(' · ');
-  const boxes = `${box('수입', '+' + won(inc), 'sage')}${box('지출', '−' + won(sp), '')}${box('저축', '−' + won(sv), 'blue')}${box('총계 · 남은 돈', won(inc - sp - sv), '', true)}`;
+  const boxes = `${box('수입', '+' + won(inc), 'sage')}${box('지출', '−' + won(sp), '')}${box('총계 (수입 − 지출)', won(inc - sp), '', true)}${box('저축 · 따로 모은 돈', won(sv), 'blue')}`;
   const list = Object.keys(days).map(d => { const list = days[d], tot = list.filter(r => r.type === '지출').reduce((s, r) => s + r.amount, 0), dd = parse(d);
     return `<section class="col"><div class="between" style="padding:0 2px 6px;border-bottom:1px solid var(--chip)"><h2 class="s14" style="font-weight:400">${dd.getMonth() + 1}월 ${dd.getDate()}일 ${DOW[dd.getDay()]}요일${d === today() ? ' · 오늘' : ''}</h2><span class="s13 muted">${tot ? '−' + won(tot) : ''}</span></div>
       ${list.map(r => `<button type="button" class="li" style="border-bottom:1px solid var(--soft)" data-act="editRec" data-v="${esc(r.id)}"><span class="grow col" style="gap:2px"><span class="s15">${esc(r.what || r.cat)}</span><span class="s12 muted">${esc(r.type === '지출' ? r.cat + (r.sub ? '·' + r.sub : '') : r.type)} · ${esc(r.pay)}${r.memo ? ' · ' + esc(r.memo) : ''}</span></span><span class="b ${r.type === '수입' ? 'sage' : r.type === '저축' ? 'blue' : r.type === WD ? 'amber' : ''}" style="font-size:16px">${r.type === '수입' ? '+' : r.type === WD ? '꺼냄 ' : ''}${won(r.amount)}</span></button>`).join('')}</section>`; }).join('') || '<p class="note">기록이 없어요.</p>';
