@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '12.07-2';
+const VERSION = '12.08-1';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const MV = '옮겨넣기'; // money from elsewhere (e.g. 증권 예수금) put into the savings account: raises its balance, never the month's totals
@@ -558,7 +558,7 @@ function vSummary() {
     const accts = S.accounts.filter(a => a.kind !== '카드' && (plan[a.name] || used[a.name]));
     const cards = S.accounts.filter(a => a.kind === '카드' && !a.hidden);
     body = accts.map(a => line(a.name, used[a.name] || 0, plan[a.name] || 0, '', '')).join('') +
-      (cards.length ? `<span class="s13 muted" style="padding:14px 2px 4px">카드 (예산 대신 결제 계좌로 관리)</span>` + cards.map(c => `<div class="between" style="min-height:52px;align-items:center;border-bottom:1px solid var(--line);padding:0 2px"><span class="col" style="gap:2px"><span class="s14">${esc(c.name)}</span><span class="s12 muted">${esc(c.payAccount)}에서 매월 ${c.payDay}일 결제</span></span><span class="s15 b">${won(used[c.name] || 0)}</span></div>`).join('') : '');
+      (cards.length ? `<span class="s13 muted" style="padding:14px 2px 4px">카드 (예산 대신 결제 계좌로 관리)</span>` + cards.map(c => `<div class="between" style="min-height:52px;align-items:center;border-bottom:1px solid var(--line);padding:0 2px"><span class="col" style="gap:2px"><span class="s14">${esc(c.name)}</span><span class="s12 muted">${esc(c.payAccount)}에서 매월 ${c.payDay}일 결제</span></span><span class="col" style="align-items:flex-end;gap:2px"><span class="s15 b">${won(used[c.name] || 0)}</span><span class="s12 muted">${rangeLabel(k)} 사용</span></span></div>`).join('') + '<p class="note" style="padding-top:8px">가계부 한 달 동안 쓴 돈이에요. 실제 청구 금액은 카드 청구 기간 기준이라 이체 탭에서 확인해요.</p>' : '');
   }
   // chart
   const keys = [...Array(6)].map((_, i) => addKey(curKey(), i - 5));
