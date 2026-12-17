@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '12.08-1';
+const VERSION = '12.17-1';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const MV = '옮겨넣기'; // money from elsewhere (e.g. 증권 예수금) put into the savings account: raises its balance, never the month's totals
@@ -128,6 +128,18 @@ function recPeriod(r) {
     if ((start - d) / 864e5 <= EARLY_PAY_DAYS) return addKey(k, 1);
   }
   return k;
+}
+// ---------- 적립 항목 (sinking funds): shown as an account balance, not a monthly budget ----------
+// starting point the person typed in: { 항목: { d: 'YYYY-MM-DD', b: balance on that day } }
+function resBases() { try { return JSON.parse(cfg('적립잔액', '{}') || '{}'); } catch (e) { return {}; } }
+// balance at the end of period k (or today): base + monthly budget for each payday after the base day − spending after it
+function resBal(name, k) {
+  const base = resBases()[name]; if (!base) return null;
+  const end = k && k < curKey() ? range(k).end : today();
+  let bal = Number(base.b) || 0;
+  for (let q = periodOf(base.d); q <= periodOf(end); q = addKey(q, 1)) if (range(q).start > base.d) bal += budgetsFor(q)[name] || 0;
+  bal -= S.records.filter(r => r.type === '지출' && r.cat === name && r.date > base.d && r.date <= end).reduce((x, r) => x + r.amount, 0);
+  return bal;
 }
 function recsIn(k) { return S.records.filter(x => recPeriod(x) === k); }
 function calc(k) {
@@ -441,7 +453,7 @@ function vInput() {
   const row = C.rows.find(r => r.c.name === cat);
   let hint = '', hintBad = false;
   if (out && cat === LIFE) { const l = UI.sub === LUNCH ? C.lunchLeft : C.shopLeft; hint = l >= 0 ? `${won(l)}원 남음` : `${won(-l)}원 초과`; hintBad = l < cfgNum(UI.sub === LUNCH ? '점심경고' : '생활비경고', 0); }
-  else if (out && row) { if (row.c.fullFixed) hint = '월급날 전액 사용 (고정)'; else if (row.c.reserve) hint = '적립 항목'; else if (!row.b) { hint = '예산 없음 · 생활비에서 빠져요'; hintBad = true; } else { const l = row.b - row.s; hint = l >= 0 ? `${won(l)}원 남음` : `${won(-l)}원 초과`; hintBad = l < 0; } }
+  else if (out && row) { if (row.c.fullFixed) hint = '월급날 전액 사용 (고정)'; else if (row.c.reserve) { const bal = resBal(row.c.name); hint = bal === null ? '적립 항목' : `적립 잔액 ${bal < 0 ? '−' : ''}${won(Math.abs(bal))}`; hintBad = bal !== null && bal < 0; } else if (!row.b) { hint = '예산 없음 · 생활비에서 빠져요'; hintBad = true; } else { const l = row.b - row.s; hint = l >= 0 ? `${won(l)}원 남음` : `${won(-l)}원 초과`; hintBad = l < 0; } }
   const lunchW = C.lunchLeft < cfgNum('점심경고', 30000), shopW = C.shopLeft < cfgNum('생활비경고', 90000);
   const lifeLine = (label, left, b, s, w, extra) => `<div class="col" style="gap:4px"><div class="between"><span class="s14">${label}${extra ? ` <span class="s12 muted">· ${extra}</span>` : ''}</span><span class="${left < 0 ? 'red' : ''}" style="font-size:20px;font-weight:700">${left < 0 ? '−' : ''}${won(Math.abs(left))}</span></div>${bar(b ? Math.max(s, b - left) / b * 100 : 100, left < 0, true)}${w ? `<span class="s12 red">${warnText(label === SHOP ? LIFE : label, left)}</span>` : ''}</div>`;
   const cardsTxt = S.accounts.filter(a => a.kind === '카드' && !a.hidden).map(c => { const i = cardInfo(c); return `<div class="between"><span class="s14">${esc(c.name)} <span class="s12 muted">${md(i.bill)} · ${esc(c.payAccount)}</span></span><span class="s15 b">${won(i.amount)}</span></div>`; }).join('') || '<span class="s13 muted">등록된 카드가 없어요.</span>';
@@ -541,7 +553,10 @@ function vSummary() {
     body = C.rows.map(r => {
       if (r.c.name === LIFE) { const lifeLeft = C.shopLeft + C.lunchLeft; return line(LIFE, r.s, r.b, `${SHOP} ${won(C.shopS)} · ${LUNCH} ${won(C.lunchS)}${C.overflow ? ` · 다른 항목 초과 ${won(C.overflow)} 포함하면 ${lifeLeft < 0 ? won(-lifeLeft) + ' 초과' : won(lifeLeft) + ' 남음'}` : ''}`, lifeLeft < 0 ? 'red' : 'muted'); }
       let note = '', tone = 'muted';
-      if (r.c.reserve) note = '적립 중 · 매년 지출용이라 여유로 안 셈';
+      if (r.c.reserve) { const bal = resBal(r.c.name, k);
+        return `<button type="button" class="col" style="gap:4px;padding:12px 2px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;width:100%;cursor:pointer;font:inherit;color:inherit" data-act="resBase" data-v="${esc(r.c.name)}">
+          <div class="between"><span class="s14">${esc(r.c.name)} <span class="tag" style="padding:1px 6px">적립</span></span>${bal === null ? '<span class="s13 sage">잔액 입력 ›</span>' : `<span class="s12 muted" style="white-space:nowrap">잔액 <b class="${bal < 0 ? 'red' : ''}" style="font-size:18px;${bal < 0 ? '' : 'color:var(--ink)'}">${bal < 0 ? '−' : ''}${won(Math.abs(bal))}</b></span>`}</div>
+          <span class="s12 ${bal !== null && bal < 0 ? 'red' : 'muted'}">이번 달 +${won(r.b)} 적립 · ${won(r.s)} 사용${bal !== null && bal < 0 ? ' · 통장 잔액보다 많이 썼어요' : ''}</span></button>`; }
       else if (r.c.fullFixed) note = '월급날 전액 고정';
       else if (!r.b) { note = r.s ? `예산 없음 → ${won(r.s)} 생활비에서 차감` : '예산 없음'; tone = r.s ? 'red' : 'muted'; }
       else if (r.over) { note = `${won(r.over)} 초과 → 생활비에서 차감`; tone = 'red'; }
@@ -716,7 +731,7 @@ function editCat(name, kind) {
     { k: 'name', label: '이름', v: c.name },
     ...(out ? [{ k: 'account', label: '이체 계좌 (월급날 이 계좌로 예산을 보내요)', type: 'select', options: ['', ...S.accounts.filter(a => a.kind !== '카드').map(a => a.name)], v: c.account },
       { k: 'fullFixed', label: '월급날 전액 사용으로 고정', help: '기록이 없어도 예산 100% 사용으로 집계', type: 'toggle', v: c.fullFixed },
-      { k: 'reserve', label: '적립 항목', help: '매년 나가는 돈을 모으는 항목 · 초과해도 생활비에서 안 빠져요', type: 'toggle', v: c.reserve }] : []),
+      { k: 'reserve', label: '적립 항목', help: '매달 모아뒀다가 필요할 때 쓰는 항목 · 통장 잔액으로 보여주고, 많이 써도 생활비에서 안 빠져요', type: 'toggle', v: c.reserve }] : []),
     ...(c.name === LIFE
       ? [{ k: 'defShop', label: `기본 결제수단 · ${SHOP}`, type: 'select', options: ['', ...S.accounts.map(a => a.name)], v: defaults()[payKey(LIFE, SHOP)] || '' },
          { k: 'defLunch', label: `기본 결제수단 · ${LUNCH}`, type: 'select', options: ['', ...S.accounts.map(a => a.name)], v: defaults()[payKey(LIFE, LUNCH)] || '' }]
@@ -833,6 +848,10 @@ document.addEventListener('click', e => {
       saveTable('budgets'); saveTable('fixed'); UI.draft = null; toast(`${keyLabel(k)}부터 적용했어요`); break; }
     case 'editLunch': openSheet('평일 점심 예산', [{ k: 'amount', label: '금액 (생활비 안에서 고정)', type: 'number', v: lunchBudget() }, { k: 'acc', label: '점심 계좌', type: 'select', options: S.accounts.filter(x => x.kind !== '카드').map(x => x.name), v: cfg('점심계좌', '') }, { k: 'shop', label: '식비·생활용품 계좌', type: 'select', options: S.accounts.filter(x => x.kind !== '카드').map(x => x.name), v: cfg('생활비계좌', '') }],
       x => { setCfg('평일점심예산', x.amount || 0); setCfg('점심계좌', x.acc); setCfg('생활비계좌', x.shop); saveTable('settings'); render(); }); return;
+    case 'resBase': { const name = v, cur = resBases()[name];
+      openSheet(`${name} 통장 잔액`, [{ k: 'b', label: `오늘(${mdK(today())}) 통장 잔액`, type: 'number', v: cur ? resBal(name) : '' }], x => {
+        const all = resBases(); all[name] = { d: today(), b: Number(x.b) || 0 }; setCfg('적립잔액', JSON.stringify(all)); saveTable('settings'); toast('잔액을 맞췄어요'); render(); });
+      return; }
     case 'editCat': editCat(v); return;
     case 'addCat': editCat(null, v); return;
     case 'editAcct': editAcct(Number(v)); return;
