@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '12.17-1';
+const VERSION = '12.17-2';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const MV = '옮겨넣기'; // money from elsewhere (e.g. 증권 예수금) put into the savings account: raises its balance, never the month's totals
@@ -103,7 +103,19 @@ function fixedStatus(f, k) {
   if (d <= today() && askFirst(f)) return { d, st: '확인 필요' };
   return { d, st: '예정' };
 }
+// one-time fix (2026-12): 자동차세 is billed twice a year (6월·12월 하순), not once
+function splitCarTax() {
+  if (cfg('자동차세2회', '')) return;
+  const f = S.fixed.find(x => !x.hidden && x.period === '매년' && x.name.replace(/\s/g, '') === '자동차세');
+  if (!f) return;
+  const paid = S.records.filter(r => r.type === '지출' && (r.what || '').includes('자동차세') && r.date >= '2026-12-01').map(r => r.amount)[0];
+  const amt = paid || Math.round(f.amount / 2);
+  Object.assign(f, { name: '자동차세 (2기)', month: 12, day: 30, amount: amt });
+  S.fixed.push(Object.assign({}, f, { id: uid(), name: '자동차세 (1기)', month: 6, day: 30 }));
+  setCfg('자동차세2회', today()); saveTable('fixed'); saveTable('settings');
+}
 function autoRecordFixed() {
+  splitCarTax();
   const started = cfg('시작일', today());
   // also look back two months, so a payday that passed while the app was closed still gets recorded
   for (const k of [addKey(curKey(), -2), addKey(curKey(), -1), curKey()]) for (const f of S.fixed) {
