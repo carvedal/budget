@@ -13,7 +13,7 @@ const TABS = {
 };
 const NUM = new Set(['amount','payDay','cycleStart','month','day']);
 const BOOL = new Set(['fullFixed','reserve','hidden','variable']);
-const VERSION = '12.17-2';
+const VERSION = '12.17-3';
 const LIFE = '생활비', LUNCH = '평일 점심', SHOP = '식비·생활용품';
 const WD = '꺼내기'; // money taken back out of the savings account (not spending)
 const MV = '옮겨넣기'; // money from elsewhere (e.g. 증권 예수금) put into the savings account: raises its balance, never the month's totals
@@ -152,6 +152,19 @@ function resBal(name, k) {
   for (let q = periodOf(base.d); q <= periodOf(end); q = addKey(q, 1)) if (range(q).start > base.d) bal += budgetsFor(q)[name] || 0;
   bal -= S.records.filter(r => r.type === '지출' && r.cat === name && r.date > base.d && r.date <= end).reduce((x, r) => x + r.amount, 0);
   return bal;
+}
+// the next fixed bill paid from this fund, within a year: { f, d, amount, by (expected balance on that day) }
+function resNext(name) {
+  const bal = resBal(name); if (bal === null) return null;
+  let best = null;
+  for (let i = 0, q = curKey(); i < 13; i++, q = addKey(q, 1)) for (const f of S.fixed) {
+    if (f.hidden || f.type !== '지출' || f.cat !== name) continue;
+    const d = occurrence(f, q); if (!d || d < today() || fxRecord(f, q) || fxManual(f, q)) continue;
+    if (!best || d < best.d) best = { f, d, amount: f.amount, q };
+  }
+  if (!best) return null;
+  let by = bal; for (let q = addKey(curKey(), 1); q <= best.q; q = addKey(q, 1)) if (range(q).start <= best.d) by += budgetsFor(q)[name] || 0;
+  return Object.assign(best, { by });
 }
 function recsIn(k) { return S.records.filter(x => recPeriod(x) === k); }
 function calc(k) {
@@ -565,9 +578,16 @@ function vSummary() {
     body = C.rows.map(r => {
       if (r.c.name === LIFE) { const lifeLeft = C.shopLeft + C.lunchLeft; return line(LIFE, r.s, r.b, `${SHOP} ${won(C.shopS)} · ${LUNCH} ${won(C.lunchS)}${C.overflow ? ` · 다른 항목 초과 ${won(C.overflow)} 포함하면 ${lifeLeft < 0 ? won(-lifeLeft) + ' 초과' : won(lifeLeft) + ' 남음'}` : ''}`, lifeLeft < 0 ? 'red' : 'muted'); }
       let note = '', tone = 'muted';
-      if (r.c.reserve) { const bal = resBal(r.c.name, k);
-        return `<button type="button" class="col" style="gap:4px;padding:12px 2px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;width:100%;cursor:pointer;font:inherit;color:inherit" data-act="resBase" data-v="${esc(r.c.name)}">
-          <div class="between"><span class="s14">${esc(r.c.name)} <span class="tag" style="padding:1px 6px">적립</span></span>${bal === null ? '<span class="s13 sage">잔액 입력 ›</span>' : `<span class="s12 muted" style="white-space:nowrap">잔액 <b class="${bal < 0 ? 'red' : ''}" style="font-size:18px;${bal < 0 ? '' : 'color:var(--ink)'}">${bal < 0 ? '−' : ''}${won(Math.abs(bal))}</b></span>`}</div>
+      if (r.c.reserve) { const bal = resBal(r.c.name, k), base = resBases()[r.c.name] || {}, nx = k === curKey() ? resNext(r.c.name) : null;
+        // bar: toward the next bill paid from this fund, or toward a goal the person set
+        const goalAmt = nx ? nx.amount : Number(base.t) || 0, pct = bal !== null && goalAmt ? bal / goalAmt * 100 : 0;
+        const short = nx && nx.by < nx.amount ? nx.amount - nx.by : 0;
+        const goalLine = bal === null ? '' : nx ? `<span class="s12 ${short ? 'amber' : 'sage'}">${mdK(nx.d)} ${esc(nx.f.name)} ${won(nx.amount)}까지 · ${short ? `그날 약 ${won(short)} 모자라요` : '그날까지 모여요'}</span>`
+          : goalAmt ? `<span class="s12 ${bal >= goalAmt ? 'sage' : 'muted'}">목표 ${won(goalAmt)}${bal >= goalAmt ? ' · 다 모았어요' : ` · ${won(goalAmt - bal)} 남음`}</span>` : '<span class="s12 faint">눌러서 목표 금액을 넣으면 막대로 보여줘요</span>';
+        return `<button type="button" class="col" style="gap:6px;padding:12px 2px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;width:100%;cursor:pointer;font:inherit;color:inherit" data-act="resBase" data-v="${esc(r.c.name)}">
+          <div class="between"><span class="s14">${esc(r.c.name)} <span class="tag" style="padding:1px 6px">적립</span></span>${bal === null ? '<span class="s13 sage">잔액 입력 ›</span>' : `<span class="s12 muted" style="white-space:nowrap">잔액 <b class="${bal < 0 ? 'red' : ''}" style="font-size:18px;${bal < 0 ? '' : 'color:var(--ink)'}">${bal < 0 ? '−' : ''}${won(Math.abs(bal))}</b>${goalAmt ? ` / ${won(goalAmt)}` : ''}</span>`}</div>
+          ${bal !== null && goalAmt ? `<div class="row" style="gap:10px;align-items:center"><div class="grow">${bar(pct, bal < 0)}</div><span class="s12 muted" style="min-width:36px;text-align:right">${Math.max(0, Math.round(pct))}%</span></div>` : ''}
+          ${goalLine}
           <span class="s12 ${bal !== null && bal < 0 ? 'red' : 'muted'}">이번 달 +${won(r.b)} 적립 · ${won(r.s)} 사용${bal !== null && bal < 0 ? ' · 통장 잔액보다 많이 썼어요' : ''}</span></button>`; }
       else if (r.c.fullFixed) note = '월급날 전액 고정';
       else if (!r.b) { note = r.s ? `예산 없음 → ${won(r.s)} 생활비에서 차감` : '예산 없음'; tone = r.s ? 'red' : 'muted'; }
@@ -861,8 +881,9 @@ document.addEventListener('click', e => {
     case 'editLunch': openSheet('평일 점심 예산', [{ k: 'amount', label: '금액 (생활비 안에서 고정)', type: 'number', v: lunchBudget() }, { k: 'acc', label: '점심 계좌', type: 'select', options: S.accounts.filter(x => x.kind !== '카드').map(x => x.name), v: cfg('점심계좌', '') }, { k: 'shop', label: '식비·생활용품 계좌', type: 'select', options: S.accounts.filter(x => x.kind !== '카드').map(x => x.name), v: cfg('생활비계좌', '') }],
       x => { setCfg('평일점심예산', x.amount || 0); setCfg('점심계좌', x.acc); setCfg('생활비계좌', x.shop); saveTable('settings'); render(); }); return;
     case 'resBase': { const name = v, cur = resBases()[name];
-      openSheet(`${name} 통장 잔액`, [{ k: 'b', label: `오늘(${mdK(today())}) 통장 잔액`, type: 'number', v: cur ? resBal(name) : '' }], x => {
-        const all = resBases(); all[name] = { d: today(), b: Number(x.b) || 0 }; setCfg('적립잔액', JSON.stringify(all)); saveTable('settings'); toast('잔액을 맞췄어요'); render(); });
+      openSheet(`${name} 적립`, [{ k: 'b', label: `오늘(${mdK(today())}) 통장 잔액`, type: 'number', v: cur ? resBal(name) : '' },
+        { k: 't', label: '목표 금액 (선택)', help: '이 항목으로 나가는 고정지출이 있으면 그 금액까지 막대로 보여줘요. 없을 때 이 목표를 써요.', type: 'number', v: cur && cur.t ? cur.t : '' }], x => {
+        const all = resBases(); all[name] = { d: today(), b: Number(x.b) || 0, t: Number(x.t) || 0 }; setCfg('적립잔액', JSON.stringify(all)); saveTable('settings'); toast('잔액을 맞췄어요'); render(); });
       return; }
     case 'editCat': editCat(v); return;
     case 'addCat': editCat(null, v); return;
